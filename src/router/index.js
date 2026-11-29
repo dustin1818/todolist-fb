@@ -3,10 +3,11 @@ import HomeView from '../views/HomeView.vue'
 import RegistrationView from '@/views/RegistrationView.vue'
 import LoginView from '@/views/LoginView.vue'
 import WeatherView from '@/views/WeatherView.vue'
-import { getAuth } from 'firebase/auth'
+import { auth } from '@/firebase'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
+  scrollBehavior: () => ({ top: 0 }),
   routes: [
     {
       path: '/home',
@@ -38,14 +39,21 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to, from, next) => {
-  const getUser = localStorage.getItem('user')
+router.beforeEach(async (to) => {
+  // Restore the Firebase session before deciding where to send the user.
+  await auth.authStateReady()
+  if (to.meta.requiresAuth && !auth.currentUser) return { name: 'login' }
+  if (auth.currentUser && ['login', 'signup'].includes(to.name)) return { name: 'home' }
+})
 
-  if (to.meta.requiresAuth && !getUser) {
-    next({ name: 'login' })
-  } else {
-    next()
+router.afterEach((to) => {
+  const titles = {
+    home: 'My tasks',
+    login: 'Welcome back',
+    signup: 'Create an account',
+    weather: 'Weather',
   }
+  document.title = `${titles[to.name] || 'Your daily workspace'} · daylight`
 })
 
 export default router
