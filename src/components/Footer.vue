@@ -4,12 +4,12 @@ defineOptions({ name: 'AppFooter' })
 
 <template>
   <footer class="app-footer">
-    <a
+    <!-- <a
       href="https://dribbble.com/shots/23472405-Streamline-Mobile-App-Design"
       target="_blank"
       rel="noopener noreferrer"
       >Original design inspiration</a
-    >
+    > -->
   </footer>
 </template>
 
