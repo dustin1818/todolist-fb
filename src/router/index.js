@@ -1,8 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '../views/HomeView.vue'
-import RegistrationView from '@/views/RegistrationView.vue'
-import LoginView from '@/views/LoginView.vue'
-import WeatherView from '@/views/WeatherView.vue'
 import { auth } from '@/firebase'
 
 const router = createRouter({
@@ -12,23 +8,23 @@ const router = createRouter({
     {
       path: '/home',
       name: 'home',
-      component: HomeView,
+      component: () => import('@/views/HomeView.vue'),
       meta: { requiresAuth: true },
     },
     {
       path: '/signup',
       name: 'signup',
-      component: RegistrationView,
+      component: () => import('@/views/RegistrationView.vue'),
     },
     {
       path: '/login',
       name: 'login',
-      component: LoginView,
+      component: () => import('@/views/LoginView.vue'),
     },
     {
       path: '/weather',
       name: 'weather',
-      component: WeatherView,
+      component: () => import('@/views/WeatherView.vue'),
       meta: { requiresAuth: true },
     },
     {

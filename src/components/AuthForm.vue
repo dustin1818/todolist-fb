@@ -11,7 +11,7 @@ import {
   updateProfile,
 } from 'firebase/auth'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faEye, faEyeSlash, faLock, faSun } from '@fortawesome/free-solid-svg-icons'
+import { faEye, faEyeSlash, faSun } from '@fortawesome/free-solid-svg-icons'
 import { auth } from '@/firebase'
 
 const props = defineProps({ signup: Boolean })
@@ -50,19 +50,6 @@ function clearMessages() {
   successMessage.value = ''
 }
 
-async function openWorkspace(user) {
-  // Firebase owns the session. This small cache contains no authentication tokens.
-  try {
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ uid: user.uid, displayName: user.displayName, email: user.email }),
-    )
-  } catch {
-    // Storage may be unavailable in private browsing; the Firebase session still works.
-  }
-  await router.replace('/home')
-}
-
 async function submitForm() {
   if (pending.value) return
   clearMessages()
@@ -72,7 +59,6 @@ async function submitForm() {
   }
   pending.value = 'email'
   try {
-    let user
     if (props.signup) {
       // Keep the created account if saving the name fails, so retry never creates it twice.
       if (!createdUser.value) {
@@ -84,12 +70,10 @@ async function submitForm() {
         createdUser.value = credential.user
       }
       await updateProfile(createdUser.value, { displayName: form.name.trim() })
-      user = createdUser.value
     } else {
-      const credential = await signInWithEmailAndPassword(auth, form.email.trim(), form.password)
-      user = credential.user
+      await signInWithEmailAndPassword(auth, form.email.trim(), form.password)
     }
-    await openWorkspace(user)
+    await router.replace('/home')
   } catch (error) {
     errorMessage.value = createdUser.value
       ? 'Your account is ready, but we could not save your name. Please try again to finish.'
@@ -105,8 +89,8 @@ async function signInWithProvider(providerName) {
   pending.value = providerName
   const provider = providerName === 'google' ? new GoogleAuthProvider() : new GithubAuthProvider()
   try {
-    const { user } = await signInWithPopup(auth, provider)
-    await openWorkspace(user)
+    await signInWithPopup(auth, provider)
+    await router.replace('/home')
   } catch (error) {
     errorMessage.value = authErrors[error.code] || 'We could not sign you in. Please try again.'
   } finally {
@@ -135,13 +119,12 @@ async function resetPassword() {
 <template>
   <div class="auth-form">
     <div class="form-sun" aria-hidden="true"><FontAwesomeIcon :icon="faSun" /></div>
-    <p class="eyebrow auth-eyebrow">{{ signup ? 'YOUR NEXT CHAPTER' : 'YOUR SPACE TO FOCUS' }}</p>
-    <h1>{{ signup ? 'Good days start here.' : 'Welcome back.' }}</h1>
+    <h1>{{ signup ? 'Create your account.' : 'Welcome back.' }}</h1>
     <p class="form-description">
       {{
         signup
-          ? 'A clear mind starts with a little space. Create yours.'
-          : 'A new day, a fresh perspective. Let’s make it yours.'
+          ? 'Use your email or a connected account to get started.'
+          : 'Sign in to open your task list.'
       }}
     </p>
 
@@ -206,7 +189,7 @@ async function resetPassword() {
             <FontAwesomeIcon :icon="showPassword ? faEyeSlash : faEye" />
           </button>
         </div>
-        <p v-if="signup" class="field-hint">A longer password keeps your space more secure.</p>
+        <p v-if="signup" class="field-hint">Use at least 6 characters.</p>
       </div>
 
       <div class="auth-messages" aria-live="polite" aria-atomic="true">
@@ -253,9 +236,6 @@ async function resetPassword() {
         <img v-else src="../assets/github-logo.png" alt="" width="20" height="20" /> GitHub
       </button>
     </div>
-    <p class="auth-reassurance">
-      <FontAwesomeIcon :icon="faLock" aria-hidden="true" /> Your plans. Your own little space.
-    </p>
   </div>
 </template>
 
@@ -273,12 +253,6 @@ async function resetPassword() {
   background: #fcf0e8;
   color: #bd624c;
   font-size: 1.4rem;
-}
-.auth-eyebrow {
-  color: #718078;
-  margin-bottom: 10px;
-  font-size: 0.7rem;
-  letter-spacing: 1.8px;
 }
 .auth-form h1 {
   margin: 0 0 13px;
@@ -426,18 +400,6 @@ form {
   width: 20px;
   height: 20px;
   object-fit: contain;
-}
-.auth-reassurance {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 24px;
-  color: #718078;
-  font-size: 0.75rem;
-}
-.auth-reassurance svg {
-  font-size: 0.65rem;
 }
 @keyframes form-arrive {
   from {

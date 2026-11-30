@@ -1,45 +1,28 @@
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
-import { onAuthStateChanged, signOut } from 'firebase/auth'
+import { ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { signOut } from 'firebase/auth'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
   faCheck,
   faCloudSun,
   faListCheck,
   faArrowRightFromBracket,
-  faSun,
 } from '@fortawesome/free-solid-svg-icons'
 import { auth } from '@/firebase'
 
-const router = useRouter()
-const user = ref(auth.currentUser)
+defineProps({
+  displayName: { type: String, required: true },
+  initials: { type: String, required: true },
+})
 const signingOut = ref(false)
 const errorMessage = ref('')
-const displayName = computed(
-  () => user.value?.displayName || user.value?.email?.split('@')[0] || 'Your workspace',
-)
-const initials = computed(() =>
-  displayName.value
-    .split(' ')
-    .slice(0, 2)
-    .map((name) => name[0])
-    .join('')
-    .toUpperCase(),
-)
-const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-  user.value = currentUser
-})
-onUnmounted(unsubscribe)
-
 async function logout() {
   if (signingOut.value) return
   signingOut.value = true
   errorMessage.value = ''
   try {
     await signOut(auth)
-    localStorage.removeItem('user')
-    await router.replace('/login')
   } catch {
     errorMessage.value = 'Could not sign out. Please try again.'
   } finally {
@@ -71,11 +54,6 @@ async function logout() {
     </nav>
 
     <div class="sidebar-bottom">
-      <div class="gentle-reminder">
-        <FontAwesomeIcon :icon="faSun" class="reminder-sun" />
-        <p>A little progress.<br />A brighter day.</p>
-        <span>Make room for what matters.</span>
-      </div>
       <div class="profile">
         <span class="profile-avatar" aria-hidden="true">{{ initials }}</span>
         <div class="profile-details">
@@ -190,45 +168,6 @@ async function logout() {
   margin-top: auto;
   padding-top: 36px;
 }
-.gentle-reminder {
-  padding: 22px 18px;
-  border-radius: 17px;
-  color: white;
-  background: var(--color-primary);
-  overflow: hidden;
-  position: relative;
-}
-.gentle-reminder::after {
-  content: '';
-  position: absolute;
-  width: 130px;
-  height: 130px;
-  border: 1px solid #ffffff12;
-  border-radius: 50%;
-  right: -70px;
-  top: 12px;
-  box-shadow:
-    0 0 0 23px #ffffff05,
-    0 0 0 46px #ffffff04;
-}
-.reminder-sun {
-  color: #edaa80;
-  font-size: 26px;
-  margin-bottom: 20px;
-}
-.gentle-reminder p {
-  font-family: 'Manrope', sans-serif;
-  font-weight: 600;
-  font-size: 1rem;
-  line-height: 1.55;
-  margin: 0 0 9px;
-}
-.gentle-reminder > span {
-  color: #b7cec4;
-  font-size: 0.75rem;
-  line-height: 1.6;
-  display: block;
-}
 .profile {
   display: flex;
   align-items: center;
@@ -292,7 +231,6 @@ async function logout() {
   .brand-name,
   .nav-heading,
   .nav-link span,
-  .gentle-reminder,
   .profile-avatar,
   .profile-details {
     display: none;

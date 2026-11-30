@@ -15,6 +15,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import axios from 'axios'
 import AppShell from '@/components/AppShell.vue'
+import AddTodo from '@/components/AddTodo.vue'
 import Footer from '@/components/Footer.vue'
 
 const location = ref('Makati, PH')
@@ -81,9 +82,7 @@ onUnmounted(() => requestController?.abort())
         <h1>A look outside.</h1>
         <p class="weather-intro">A brighter plan starts with knowing what the day holds.</p>
       </div>
-      <span class="weather-heading-icon" aria-hidden="true"
-        ><FontAwesomeIcon :icon="faCloudSun"
-      /></span>
+      <AddTodo />
     </div>
 
     <form class="location-search" @submit.prevent="fetchWeather">

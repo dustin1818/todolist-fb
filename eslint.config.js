@@ -1,4 +1,5 @@
 import { defineConfig, globalIgnores } from 'eslint/config'
+import tsParser from '@typescript-eslint/parser'
 import globals from 'globals'
 import js from '@eslint/js'
 import pluginVue from 'eslint-plugin-vue'
@@ -22,5 +23,15 @@ export default defineConfig([
 
   js.configs.recommended,
   ...pluginVue.configs['flat/essential'],
+  { files: ['**/*.vue'], languageOptions: { parserOptions: { parser: { ts: tsParser } } } },
+  {
+    files: ['**/*.ts'],
+    languageOptions: { parser: tsParser },
+    rules: { 'no-unused-vars': 'off', 'no-undef': 'off' },
+  },
+  {
+    files: ['.qa/**/*.cjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
   skipFormatting,
 ])

@@ -1,32 +1,19 @@
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { onAuthStateChanged } from 'firebase/auth'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCalendarDays, faCheck } from '@fortawesome/free-solid-svg-icons'
-import { auth } from '@/firebase'
 
 defineOptions({ name: 'WorkspaceHeader' })
-defineProps({ title: { type: String, default: 'My workspace' } })
-const user = ref(auth.currentUser)
-const name = computed(() => user.value?.displayName || user.value?.email?.split('@')[0] || 'You')
-const initials = computed(() =>
-  name.value
-    .split(' ')
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join('')
-    .toUpperCase(),
-)
+defineProps({
+  title: { type: String, required: true },
+  name: { type: String, required: true },
+  initials: { type: String, required: true },
+})
 const today = new Date().toLocaleDateString(undefined, {
   weekday: 'short',
   month: 'short',
   day: 'numeric',
 })
-const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-  user.value = currentUser
-})
-onUnmounted(unsubscribe)
 </script>
 
 <template>

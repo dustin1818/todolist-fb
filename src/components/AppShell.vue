@@ -1,16 +1,38 @@
 <script setup>
+import { computed, onUnmounted, shallowRef } from 'vue'
+import { useRouter } from 'vue-router'
+import { onAuthStateChanged } from 'firebase/auth'
+import { auth } from '@/firebase'
 import SideNav from '@/components/SideNav.vue'
 import Header from '@/components/Header.vue'
 
 defineProps({ title: { type: String, default: 'My workspace' } })
+
+const router = useRouter()
+const user = shallowRef(auth.currentUser)
+const name = computed(() => user.value?.displayName || user.value?.email?.split('@')[0] || 'You')
+const initials = computed(() =>
+  name.value
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase(),
+)
+const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+  user.value = currentUser
+  if (!currentUser) router.replace('/login')
+})
+onUnmounted(unsubscribe)
 </script>
 
 <template>
   <div class="workspace-shell">
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <SideNav />
+    <SideNav :display-name="name" :initials="initials" />
     <div class="workspace-main">
-      <Header :title="title" />
+      <Header :title="title" :name="name" :initials="initials" />
       <main id="main-content" class="workspace-content" tabindex="-1"><slot /></main>
     </div>
   </div>

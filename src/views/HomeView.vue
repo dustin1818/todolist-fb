@@ -1,15 +1,14 @@
-<script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { onAuthStateChanged } from 'firebase/auth'
-import { collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore'
+import type { User } from 'firebase/auth'
+import { selectTasks, watchTasks, setTaskCompleted, removeTask } from '@/tasks'
+import type { Task, TaskFilter, TaskSort } from '@/tasks'
+import TaskOverview from '@/components/TaskOverview.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
   faCheck,
-  faCheckDouble,
   faCircleCheck,
-  faClock,
-  faLayerGroup,
   faLeaf,
   faMagnifyingGlass,
   faPlus,
@@ -20,26 +19,25 @@ import {
 import AppShell from '@/components/AppShell.vue'
 import AddTodo from '@/components/AddTodo.vue'
 import Footer from '@/components/Footer.vue'
-import { auth, db } from '@/firebase'
+import { auth } from '@/firebase'
 
-const router = useRouter()
-const user = ref(auth.currentUser)
-const todoList = ref([])
+const user = shallowRef(auth.currentUser)
+const todoList = ref<Task[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
 const search = ref('')
-const filter = ref('all')
-const sort = ref('newest')
-const pendingIds = ref(new Set())
-const taskComposer = ref(null)
-const deleteDialog = ref(null)
-const taskToDelete = ref(null)
+const filter = ref<TaskFilter>('all')
+const sort = ref<TaskSort>('newest')
+const pendingIds = ref(new Set<string>())
+const taskComposer = ref<InstanceType<typeof AddTodo> | null>(null)
+const deleteDialog = ref<HTMLDialogElement | null>(null)
+const taskToDelete = ref<Task | null>(null)
 const notification = ref('')
 const today = new Date()
-let stopAuth
-let stopTodos
-let notificationTimer
+let stopAuth: (() => void) | undefined
+let stopTodos: (() => void) | undefined
+let notificationTimer: ReturnType<typeof setTimeout> | undefined
 
 const firstName = computed(() => {
   const name = user.value?.displayName || user.value?.email?.split('@')[0] || 'friend'
@@ -49,61 +47,35 @@ const greeting =
   today.getHours() < 12 ? 'Good morning' : today.getHours() < 18 ? 'Good afternoon' : 'Good evening'
 const activeTodos = computed(() => todoList.value.filter((todo) => !todo.completed))
 const completedTodos = computed(() => todoList.value.filter((todo) => todo.completed))
-const progress = computed(() =>
-  todoList.value.length
-    ? Math.round((completedTodos.value.length / todoList.value.length) * 100)
-    : 0,
-)
-const filters = computed(() => [
+const filters = computed<{ value: TaskFilter; label: string; count: number }[]>(() => [
   { value: 'all', label: 'All tasks', count: todoList.value.length },
   { value: 'active', label: 'In progress', count: activeTodos.value.length },
   { value: 'completed', label: 'Completed', count: completedTodos.value.length },
 ])
-const visibleTodos = computed(() => {
-  const term = search.value.trim().toLowerCase()
-  return todoList.value
-    .filter(
-      (todo) =>
-        filter.value === 'all' || (filter.value === 'completed' ? todo.completed : !todo.completed),
-    )
-    .filter((todo) => todo.text.toLowerCase().includes(term))
-    .sort((a, b) => {
-      const difference = (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)
-      return sort.value === 'newest' ? difference : -difference
-    })
+const visibleTodos = computed(() =>
+  selectTasks(todoList.value, filter.value, search.value, sort.value),
+)
+const emptyTitle = computed(() => {
+  if (search.value.trim()) return 'No matching tasks.'
+  if (filter.value === 'completed') return 'No completed tasks yet.'
+  if (filter.value === 'active' && todoList.value.length) return 'You’re all caught up.'
+  return 'Start your list.'
 })
-const week = Array.from({ length: 7 }, (_, index) => {
-  const date = new Date(today)
-  date.setDate(today.getDate() - ((today.getDay() + 6) % 7) + index)
-  return {
-    label: date.toLocaleDateString('en', { weekday: 'short' }).slice(0, 1),
-    day: date.getDate(),
-    fullDate: date.toLocaleDateString(undefined, {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    }),
-    isToday: date.toDateString() === today.toDateString(),
-  }
-})
-const monthLabel = today.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 
-function subscribeToTodos(currentUser) {
+function subscribeToTodos(currentUser: User | null) {
   stopTodos?.()
   todoList.value = []
   loadError.value = ''
   if (!currentUser) {
     loading.value = false
-    router.replace('/login')
     return
   }
 
   loading.value = true
-  const userTodos = query(collection(db, 'todos'), where('userId', '==', currentUser.uid))
-  stopTodos = onSnapshot(
-    userTodos,
-    (snapshot) => {
-      todoList.value = snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))
+  stopTodos = watchTasks(
+    currentUser.uid,
+    (tasks) => {
+      todoList.value = tasks
       loading.value = false
     },
     () => {
@@ -113,7 +85,7 @@ function subscribeToTodos(currentUser) {
   )
 }
 
-function announce(message) {
+function announce(message: string) {
   notification.value = message
   clearTimeout(notificationTimer)
   notificationTimer = setTimeout(() => {
@@ -121,14 +93,14 @@ function announce(message) {
   }, 4000)
 }
 
-async function toggleCompleted(todo) {
+async function toggleCompleted(todo: Task) {
   if (pendingIds.value.has(todo.id)) return
   pendingIds.value.add(todo.id)
   actionError.value = ''
   const completed = !todo.completed
   try {
-    await updateDoc(doc(db, 'todos', todo.id), { completed })
-    announce(completed ? 'One more thing done. Nicely done!' : 'Task moved back to in progress.')
+    await setTaskCompleted(todo.id, completed)
+    announce(completed ? 'Task completed.' : 'Task moved back to in progress.')
   } catch {
     actionError.value = 'That change couldn’t be saved. Please try again.'
   } finally {
@@ -136,15 +108,15 @@ async function toggleCompleted(todo) {
   }
 }
 
-function confirmDelete(todo) {
+function confirmDelete(todo: Task) {
   taskToDelete.value = todo
   actionError.value = ''
-  deleteDialog.value.showModal()
+  deleteDialog.value?.showModal()
 }
 
 function closeDelete() {
-  if (!pendingIds.value.has(taskToDelete.value?.id)) {
-    deleteDialog.value.close()
+  if (!pendingIds.value.has(taskToDelete.value?.id ?? '')) {
+    deleteDialog.value?.close()
     taskToDelete.value = null
   }
 }
@@ -155,8 +127,8 @@ async function deleteTodo() {
   pendingIds.value.add(todo.id)
   actionError.value = ''
   try {
-    await deleteDoc(doc(db, 'todos', todo.id))
-    deleteDialog.value.close()
+    await removeTask(todo.id)
+    deleteDialog.value?.close()
     taskToDelete.value = null
     announce('Task deleted.')
   } catch {
@@ -170,12 +142,12 @@ function taskAdded() {
   filter.value = 'all'
   search.value = ''
   sort.value = 'newest'
-  announce('A fresh little intention. Task added!')
+  announce('Task added.')
 }
 
-function formatDate(timestamp) {
-  if (!timestamp?.toDate) return 'Just added'
-  return timestamp.toDate().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+function formatDate(timestamp: number | null) {
+  if (timestamp === null) return ''
+  return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 onMounted(() => {
@@ -195,291 +167,145 @@ onUnmounted(() => {
   <AppShell title="My workspace">
     <div class="home-intro">
       <div>
-        <p class="welcome-label"><FontAwesomeIcon :icon="faSun" /> YOUR DAY, AT YOUR PACE</p>
+        <p class="welcome-label"><FontAwesomeIcon :icon="faSun" /> PERSONAL WORKSPACE</p>
         <h1>{{ greeting }}, {{ firstName }}<span class="coral-period">.</span></h1>
-        <p class="muted">A little focus goes a long way. Let’s make today a good one.</p>
       </div>
       <AddTodo ref="taskComposer" @added="taskAdded" />
     </div>
 
-    <section class="day-banner" aria-labelledby="banner-title">
-      <div class="banner-copy">
-        <p class="eyebrow">Less noise. More possibility.</p>
-        <h2 id="banner-title">Small steps.<br /><span>Brighter days.</span></h2>
-        <p>You don’t have to do it all.<br />Just make space for what matters.</p>
-      </div>
-      <div class="banner-art" aria-hidden="true">
-        <div class="orbit orbit-one"></div>
-        <div class="orbit orbit-two"></div>
-        <div class="orbit orbit-three"></div>
-        <div class="art-sun"></div>
-        <div class="art-leaf leaf-one"></div>
-        <div class="art-leaf leaf-two"></div>
-        <div class="floating-note">
-          <span><FontAwesomeIcon :icon="faCheck" /></span> A little better, every day
-        </div>
-        <div class="art-spark spark-one">✳</div>
-        <div class="art-spark spark-two">✦</div>
-      </div>
-    </section>
+    <TaskOverview
+      :total="todoList.length"
+      :completed="completedTodos.length"
+      :available="!loading && !loadError"
+    />
 
-    <section class="stats-grid" aria-label="Task overview" :aria-busy="loading">
-      <div class="stat-card">
-        <div class="stat-icon total-icon"><FontAwesomeIcon :icon="faLayerGroup" /></div>
+    <section class="tasks-panel" aria-labelledby="tasks-title">
+      <div class="panel-heading">
         <div>
-          <p class="stat-label">Total tasks</p>
-          <p class="stat-number">
-            {{ loading ? '—' : todoList.length }}<span>Your intentions</span>
-          </p>
+          <h2 id="tasks-title">Your tasks</h2>
+        </div>
+        <span class="task-total">{{ todoList.length }}</span>
+      </div>
+      <div class="task-tools">
+        <label class="search-field">
+          <FontAwesomeIcon :icon="faMagnifyingGlass" />
+          <input
+            v-model="search"
+            type="search"
+            placeholder="Find a task…"
+            aria-label="Search tasks"
+          />
+        </label>
+        <div class="sort-field">
+          <label for="task-sort" class="sr-only">Sort tasks</label>
+          <select id="task-sort" v-model="sort">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
         </div>
       </div>
-      <div class="stat-card">
-        <div class="stat-icon active-icon"><FontAwesomeIcon :icon="faClock" /></div>
-        <div>
-          <p class="stat-label">In progress</p>
-          <p class="stat-number">
-            {{ loading ? '—' : activeTodos.length }}<span>One step at a time</span>
-          </p>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon done-icon"><FontAwesomeIcon :icon="faCheckDouble" /></div>
-        <div>
-          <p class="stat-label">Completed</p>
-          <p class="stat-number">
-            {{ loading ? '—' : completedTodos.length }}<span>Little wins, big feeling</span>
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <div class="workspace-grid">
-      <section class="tasks-panel" aria-labelledby="tasks-title">
-        <div class="panel-heading">
-          <div>
-            <h2 id="tasks-title">Your tasks</h2>
-            <p class="muted">A clear mind starts with a little list.</p>
-          </div>
-          <span class="task-total">{{ todoList.length }}</span>
-        </div>
-        <div class="task-tools">
-          <label class="search-field">
-            <FontAwesomeIcon :icon="faMagnifyingGlass" />
-            <input
-              v-model="search"
-              type="search"
-              placeholder="Find a task…"
-              aria-label="Search tasks"
-            />
-          </label>
-          <div class="sort-field">
-            <label for="task-sort" class="sr-only">Sort tasks</label>
-            <select id="task-sort" v-model="sort">
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-            </select>
-          </div>
-        </div>
-        <div class="task-filters" role="group" aria-label="Filter tasks">
-          <button
-            v-for="item in filters"
-            :key="item.value"
-            type="button"
-            :class="{ selected: filter === item.value }"
-            :aria-pressed="filter === item.value"
-            @click="filter = item.value"
-          >
-            {{ item.label }}<span>{{ item.count }}</span>
-          </button>
-        </div>
-        <p v-if="actionError && !taskToDelete" class="form-message error task-error" role="alert">
-          {{ actionError }}
-        </p>
-        <div v-if="loading" class="task-loading" role="status">
-          <span class="sr-only">Loading your tasks</span>
-          <div v-for="item in 3" :key="item" class="skeleton-task">
-            <span></span>
-            <div></div>
-          </div>
-        </div>
-        <div v-else-if="loadError" class="empty-state">
-          <div class="empty-icon"><FontAwesomeIcon :icon="faLeaf" /></div>
-          <h3>Let’s try that again.</h3>
-          <p role="alert">{{ loadError }}</p>
-          <button
-            class="button button-secondary"
-            type="button"
-            @click="subscribeToTodos(auth.currentUser)"
-          >
-            Try again
-          </button>
-        </div>
-        <TransitionGroup
-          v-else-if="visibleTodos.length"
-          name="task"
-          tag="ul"
-          class="task-list"
-          aria-label="Tasks"
+      <div class="task-filters" role="group" aria-label="Filter tasks">
+        <button
+          v-for="item in filters"
+          :key="item.value"
+          type="button"
+          :class="{ selected: filter === item.value }"
+          :aria-pressed="filter === item.value"
+          @click="filter = item.value"
         >
-          <li
-            v-for="todo in visibleTodos"
-            :key="todo.id"
-            class="task-row"
-            :class="{ 'is-completed': todo.completed, 'is-pending': pendingIds.has(todo.id) }"
-          >
-            <button
-              class="task-checkbox"
-              type="button"
-              role="checkbox"
-              :aria-checked="!!todo.completed"
-              :aria-label="(todo.completed ? 'Reopen ' : 'Complete ') + todo.text"
-              :disabled="pendingIds.has(todo.id)"
-              @click="toggleCompleted(todo)"
-            >
-              <span v-if="pendingIds.has(todo.id)" class="spinner" aria-hidden="true"></span>
-              <FontAwesomeIcon v-else-if="todo.completed" :icon="faCheck" />
-            </button>
-            <div class="task-details">
-              <p class="task-text">{{ todo.text }}</p>
-              <p class="task-meta">
-                <span :class="{ 'completed-label': todo.completed }">{{
-                  todo.completed ? 'Completed' : 'In progress'
-                }}</span
-                ><span class="meta-divider">·</span>{{ formatDate(todo.createdAt) }}
-              </p>
-            </div>
-            <button
-              class="icon-button delete-task"
-              type="button"
-              :aria-label="'Delete ' + todo.text"
-              :disabled="pendingIds.has(todo.id)"
-              @click="confirmDelete(todo)"
-            >
-              <FontAwesomeIcon :icon="faTrashCan" />
-            </button>
-          </li>
-        </TransitionGroup>
-        <div v-else class="empty-state">
-          <div class="empty-icon">
-            <FontAwesomeIcon
-              :icon="search ? faMagnifyingGlass : filter === 'completed' ? faCircleCheck : faLeaf"
-            />
-          </div>
-          <h3>
-            {{
-              search
-                ? 'A little hard to find.'
-                : filter === 'completed'
-                  ? 'Good things take a first step.'
-                  : filter === 'active' && todoList.length
-                    ? 'Look at you, all caught up.'
-                    : 'A little space for a fresh start.'
-            }}
-          </h3>
-          <p>
-            {{
-              search
-                ? 'Try another word, or clear your search.'
-                : filter === 'completed'
-                  ? 'Your completed tasks will find a happy home here.'
-                  : filter === 'active' && todoList.length
-                    ? 'Take a breath. You’ve earned a moment for yourself.'
-                    : 'Put your first thought on the list. The rest can follow.'
-            }}
-          </p>
-          <button v-if="search" class="button button-secondary" type="button" @click="search = ''">
-            Clear search
-          </button>
+          {{ item.label }}<span>{{ item.count }}</span>
+        </button>
+      </div>
+      <p v-if="actionError && !taskToDelete" class="form-message error task-error" role="alert">
+        {{ actionError }}
+      </p>
+      <div v-if="loading" class="task-loading" role="status">
+        <span class="sr-only">Loading your tasks</span>
+        <div v-for="item in 3" :key="item" class="skeleton-task">
+          <span></span>
+          <div></div>
+        </div>
+      </div>
+      <div v-else-if="loadError" class="empty-state">
+        <div class="empty-icon"><FontAwesomeIcon :icon="faLeaf" /></div>
+        <h3>Let’s try that again.</h3>
+        <p role="alert">{{ loadError }}</p>
+        <button
+          class="button button-secondary"
+          type="button"
+          @click="subscribeToTodos(auth.currentUser)"
+        >
+          Try again
+        </button>
+      </div>
+      <TransitionGroup
+        v-else-if="visibleTodos.length"
+        name="task"
+        tag="ul"
+        class="task-list"
+        aria-label="Tasks"
+      >
+        <li
+          v-for="todo in visibleTodos"
+          :key="todo.id"
+          class="task-row"
+          :class="{ 'is-completed': todo.completed }"
+        >
           <button
-            v-else-if="filter !== 'completed'"
-            class="button button-secondary"
+            class="task-checkbox"
             type="button"
-            @click="taskComposer.open()"
+            role="checkbox"
+            :aria-checked="!!todo.completed"
+            :aria-label="(todo.completed ? 'Reopen ' : 'Complete ') + todo.text"
+            :disabled="pendingIds.has(todo.id)"
+            @click="toggleCompleted(todo)"
           >
-            <FontAwesomeIcon :icon="faPlus" /> Add a task
+            <span v-if="pendingIds.has(todo.id)" class="spinner" aria-hidden="true"></span>
+            <FontAwesomeIcon v-else-if="todo.completed" :icon="faCheck" />
           </button>
-        </div>
-        <div v-if="!loading && !loadError && visibleTodos.length" class="list-footer">
-          <FontAwesomeIcon :icon="faLeaf" /><span>Progress, at your own pace.</span
-          ><span class="visible-count"
-            >{{ visibleTodos.length }} {{ visibleTodos.length === 1 ? 'task' : 'tasks' }}</span
+          <div class="task-details">
+            <p class="task-text">{{ todo.text }}</p>
+            <p class="task-meta">
+              <span :class="{ 'completed-label': todo.completed }">{{
+                todo.completed ? 'Completed' : 'In progress'
+              }}</span
+              ><span v-if="todo.createdAt !== null" class="meta-divider">·</span
+              >{{ formatDate(todo.createdAt) }}
+            </p>
+          </div>
+          <button
+            class="icon-button delete-task"
+            type="button"
+            :aria-label="'Delete ' + todo.text"
+            :disabled="pendingIds.has(todo.id)"
+            @click="confirmDelete(todo)"
           >
+            <FontAwesomeIcon :icon="faTrashCan" />
+          </button>
+        </li>
+      </TransitionGroup>
+      <div v-else class="empty-state">
+        <div class="empty-icon">
+          <FontAwesomeIcon
+            :icon="search ? faMagnifyingGlass : filter === 'completed' ? faCircleCheck : faLeaf"
+          />
         </div>
-      </section>
+        <h3>{{ emptyTitle }}</h3>
+        <p v-if="search.trim()">Try another word or clear your search.</p>
+        <button v-if="search" class="button button-secondary" type="button" @click="search = ''">
+          Clear search
+        </button>
+        <button
+          v-else-if="filter !== 'completed'"
+          class="button button-secondary"
+          type="button"
+          @click="taskComposer?.open()"
+        >
+          <FontAwesomeIcon :icon="faPlus" /> Add a task
+        </button>
+      </div>
+    </section>
 
-      <aside class="day-aside" aria-label="Your daily perspective">
-        <section class="week-card">
-          <div class="aside-heading">
-            <h2>A moment for today</h2>
-            <FontAwesomeIcon :icon="faSun" />
-          </div>
-          <p class="month-label">{{ monthLabel }}</p>
-          <div class="week-strip">
-            <div
-              v-for="day in week"
-              :key="day.fullDate"
-              class="week-day"
-              :class="{ today: day.isToday }"
-              :aria-label="day.fullDate"
-              :aria-current="day.isToday ? 'date' : undefined"
-            >
-              <span>{{ day.label }}</span
-              ><strong>{{ day.day }}</strong
-              ><i v-if="day.isToday"></i>
-            </div>
-          </div>
-        </section>
-        <section class="progress-card">
-          <p class="eyebrow">Every little win counts</p>
-          <div
-            class="progress-ring"
-            role="progressbar"
-            :aria-valuenow="progress"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-label="Tasks completed"
-          >
-            <svg viewBox="0 0 140 140" aria-hidden="true">
-              <circle cx="70" cy="70" r="60" class="ring-track" />
-              <circle
-                cx="70"
-                cy="70"
-                r="60"
-                class="ring-fill"
-                :style="{ strokeDashoffset: 377 * (1 - progress / 100) }"
-              />
-            </svg>
-            <div>
-              <strong>{{ loading ? '—' : progress + '%' }}</strong
-              ><span>completed</span>
-            </div>
-          </div>
-          <h3>
-            {{
-              progress === 100
-                ? 'You made it happen.'
-                : progress > 0
-                  ? 'Look at you grow.'
-                  : 'Your next chapter awaits.'
-            }}
-          </h3>
-          <p>
-            {{
-              progress === 100
-                ? 'All your tasks, taken care of. Enjoy a little well-earned breathing room.'
-                : progress > 0
-                  ? completedTodos.length +
-                    ' little wins behind you. Keep going, one small step at a time.'
-                  : 'Start with one small thing. A little progress can change your whole day.'
-            }}
-          </p>
-        </section>
-        <div class="gentle-note">
-          <FontAwesomeIcon :icon="faLeaf" />
-          <p>Doing your best looks different every day. <strong>And that’s okay.</strong></p>
-        </div>
-      </aside>
-    </div>
     <Footer />
 
     <Teleport to="body">
@@ -489,7 +315,6 @@ onUnmounted(() => {
         aria-labelledby="delete-title"
         aria-describedby="delete-description"
         @cancel.prevent="closeDelete"
-        @click="$event.target === deleteDialog && closeDelete()"
       >
         <div class="dialog-heading">
           <h2 id="delete-title">Let this task go?</h2>
@@ -497,7 +322,7 @@ onUnmounted(() => {
             class="icon-button"
             type="button"
             aria-label="Close delete confirmation"
-            :disabled="pendingIds.has(taskToDelete?.id)"
+            :disabled="pendingIds.has(taskToDelete?.id ?? '')"
             @click="closeDelete"
           >
             <FontAwesomeIcon :icon="faXmark" />
@@ -513,7 +338,7 @@ onUnmounted(() => {
             class="button button-secondary"
             type="button"
             autofocus
-            :disabled="pendingIds.has(taskToDelete?.id)"
+            :disabled="pendingIds.has(taskToDelete?.id ?? '')"
             @click="closeDelete"
           >
             Keep task
@@ -521,10 +346,10 @@ onUnmounted(() => {
           <button
             class="button button-danger"
             type="button"
-            :disabled="pendingIds.has(taskToDelete?.id)"
+            :disabled="pendingIds.has(taskToDelete?.id ?? '')"
             @click="deleteTodo"
           >
-            {{ pendingIds.has(taskToDelete?.id) ? 'Deleting…' : 'Delete task' }}
+            {{ pendingIds.has(taskToDelete?.id ?? '') ? 'Deleting…' : 'Delete task' }}
           </button>
         </div>
       </dialog>
@@ -583,221 +408,6 @@ h1 {
 }
 .home-intro .muted {
   font-size: 0.9375rem;
-}
-.day-banner {
-  background: #173f35;
-  min-height: 235px;
-  border-radius: 22px;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  padding: 32px 38px;
-  color: white;
-  animation: rise-in 0.55s 0.06s both;
-}
-.banner-copy {
-  position: relative;
-  z-index: 2;
-}
-.banner-copy .eyebrow {
-  font-size: 0.6875rem;
-  color: #c8d9cb;
-  letter-spacing: 0.14em;
-}
-.banner-copy h2 {
-  margin: 14px 0;
-  font-weight: 500;
-  font-size: clamp(2rem, 3vw, 2.65rem);
-  line-height: 1.15;
-  letter-spacing: -0.045em;
-}
-.banner-copy h2 span {
-  color: #f3ac96;
-}
-.banner-copy > p:last-child {
-  color: #c8d9cb;
-  font-size: 0.875rem;
-  line-height: 1.6;
-}
-.banner-art {
-  position: absolute;
-  width: 440px;
-  height: 300px;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-.orbit {
-  position: absolute;
-  border: 1px solid #b4cdb332;
-  border-radius: 50%;
-  width: 390px;
-  height: 390px;
-  top: -42px;
-  right: -15px;
-}
-.orbit-two {
-  width: 310px;
-  height: 310px;
-  top: -2px;
-  right: 25px;
-}
-.orbit-three {
-  width: 230px;
-  height: 230px;
-  top: 38px;
-  right: 65px;
-}
-.art-sun {
-  width: 140px;
-  height: 140px;
-  border-radius: 50%;
-  position: absolute;
-  background: #ee987f;
-  top: 51px;
-  right: 118px;
-  box-shadow: inset -12px -15px 0 #e48870;
-  animation: sun-arrive 1s 0.15s both;
-  overflow: hidden;
-}
-.art-sun::after {
-  content: '';
-  position: absolute;
-  height: 140px;
-  width: 200px;
-  border-radius: 50%;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 5px,
-    #173f3533 5px,
-    #173f3533 6px
-  );
-  transform: rotate(-30deg);
-  top: 76px;
-  left: -20px;
-}
-.art-leaf {
-  position: absolute;
-  border-radius: 100% 0 100% 0;
-  background: #c3d7a8;
-  width: 48px;
-  height: 100px;
-  transform: rotate(25deg);
-  top: 169px;
-  right: 84px;
-}
-.leaf-two {
-  transform: rotate(-65deg);
-  right: 124px;
-  top: 174px;
-  background: #8eae85;
-  width: 39px;
-  height: 83px;
-}
-.floating-note {
-  position: absolute;
-  left: 22px;
-  bottom: 64px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 20px;
-  border-radius: 14px;
-  background: #fff;
-  color: var(--color-ink);
-  font-size: 0.8125rem;
-  box-shadow: 0 10px 30px #09201926;
-  transform: rotate(-5deg);
-  animation: note-float 7s ease-in-out infinite;
-}
-.floating-note > span {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  background: #eaf0df;
-  color: #446345;
-  border-radius: 50%;
-}
-.art-spark {
-  position: absolute;
-  font-size: 42px;
-  color: #c5d7a9;
-  right: 50px;
-  top: 44px;
-}
-.spark-two {
-  font-size: 23px;
-  right: 329px;
-  top: 65px;
-  color: #e9b29b;
-}
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 24px 0 32px;
-  animation: rise-in 0.55s 0.12s both;
-}
-.stat-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 23px 22px;
-  background: white;
-  border: 1px solid var(--color-border);
-  border-radius: 16px;
-  box-shadow: var(--shadow-card);
-}
-.stat-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
-  flex-shrink: 0;
-  font-size: 1rem;
-}
-.total-icon {
-  background: #f0f1ed;
-  color: #6b7d63;
-}
-.active-icon {
-  background: #fff1e9;
-  color: #b86b43;
-}
-.done-icon {
-  background: #eaf2ec;
-  color: #3d7452;
-}
-.stat-label {
-  color: var(--color-muted);
-  font-size: 0.875rem;
-}
-.stat-number {
-  font-family: 'Manrope', sans-serif;
-  font-size: 1.875rem;
-  font-weight: 700;
-  line-height: 1.45;
-  letter-spacing: -0.04em;
-}
-.stat-number span {
-  font-family: 'DM Sans', sans-serif;
-  font-weight: 400;
-  font-size: 0.75rem;
-  color: var(--color-muted);
-  letter-spacing: 0;
-  margin-left: 12px;
-}
-.workspace-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 24px;
-  align-items: start;
-  animation: rise-in 0.6s 0.18s both;
 }
 .tasks-panel {
   border-radius: 18px;
@@ -1064,176 +674,6 @@ h1 {
   margin-top: 22px;
   font-size: 0.875rem;
 }
-.list-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 16px 26px;
-  color: #788779;
-  font-size: 0.75rem;
-}
-.list-footer svg {
-  color: #7b9571;
-}
-.visible-count {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.day-aside {
-  display: grid;
-  gap: 18px;
-}
-.week-card {
-  background: white;
-  border: 1px solid var(--color-border);
-  border-radius: 18px;
-  padding: 22px 20px;
-}
-.aside-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.aside-heading h2 {
-  font-size: 0.9375rem;
-  letter-spacing: -0.025em;
-}
-.aside-heading svg {
-  color: #b68745;
-  font-size: 0.9375rem;
-}
-.month-label {
-  font-size: 0.75rem;
-  color: var(--color-muted);
-  margin-top: 6px;
-}
-.week-strip {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 3px;
-  margin-top: 18px;
-}
-.week-day {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  align-items: center;
-  padding: 11px 0 15px;
-  border-radius: 9px;
-  color: #7c8a7f;
-}
-.week-day span {
-  font-size: 0.6875rem;
-}
-.week-day strong {
-  color: var(--color-ink);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-.week-day.today {
-  background: #173f35;
-  color: #c2d2c3;
-}
-.week-day.today strong {
-  color: white;
-}
-.week-day i {
-  position: absolute;
-  width: 3px;
-  height: 3px;
-  bottom: 6px;
-  background: #f0a58a;
-  border-radius: 50%;
-}
-.progress-card {
-  background: #edf2e8;
-  border: 1px solid #e4ebdd;
-  padding: 26px 24px;
-  border-radius: 18px;
-  text-align: center;
-}
-.progress-card .eyebrow {
-  font-size: 0.625rem;
-  color: #627558;
-  letter-spacing: 0.12em;
-}
-.progress-ring {
-  width: 140px;
-  height: 140px;
-  margin: 18px auto;
-  position: relative;
-}
-.progress-ring svg {
-  width: 140px;
-  height: 140px;
-  transform: rotate(-90deg);
-  overflow: visible;
-}
-.progress-ring circle {
-  fill: none;
-  stroke-width: 7px;
-}
-.ring-track {
-  stroke: #dce6d5;
-}
-.ring-fill {
-  stroke: #62875c;
-  stroke-linecap: round;
-  stroke-dasharray: 377;
-  transition: stroke-dashoffset 0.75s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.progress-ring > div {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.progress-ring strong {
-  font-family: 'Manrope', sans-serif;
-  font-size: 2.125rem;
-  font-weight: 600;
-  letter-spacing: -0.06em;
-}
-.progress-ring span {
-  color: #6b7e61;
-  font-size: 0.75rem;
-  margin-top: 3px;
-}
-.progress-card h3 {
-  font-size: 1rem;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-}
-.progress-card > p:last-child {
-  color: #68775e;
-  font-size: 0.8125rem;
-  line-height: 1.7;
-  margin-top: 8px;
-}
-.gentle-note {
-  display: flex;
-  align-items: start;
-  gap: 12px;
-  padding: 6px 10px;
-  color: #839079;
-}
-.gentle-note > svg {
-  margin-top: 4px;
-  flex-shrink: 0;
-}
-.gentle-note p {
-  color: #788671;
-  font-size: 0.75rem;
-  line-height: 1.75;
-}
-.gentle-note strong {
-  font-weight: 500;
-  color: #4b624c;
-}
 .task-error {
   margin: 18px 24px;
 }
@@ -1327,104 +767,14 @@ h1 {
   position: absolute;
   width: 100%;
 }
-@keyframes note-float {
-  0%,
-  100% {
-    transform: translateY(0) rotate(-5deg);
-  }
-  50% {
-    transform: translateY(-8px) rotate(-3deg);
-  }
-}
-@keyframes sun-arrive {
-  from {
-    transform: translateY(20px) scale(0.9);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0) scale(1);
-    opacity: 1;
-  }
-}
 @keyframes shimmer {
   to {
     background-position: -200% 0;
   }
 }
-@media (min-width: 1500px) {
-  .banner-art {
-    right: 7%;
-  }
-}
 @media (max-width: 1250px) {
-  .stat-number span {
-    display: none;
-  }
-  .stat-card {
-    padding: 20px;
-  }
-  .workspace-grid {
-    grid-template-columns: minmax(0, 1fr) 255px;
-    gap: 20px;
-  }
   .task-filters {
     gap: 16px;
-  }
-}
-@media (max-width: 1100px) {
-  .workspace-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .day-aside {
-    grid-template-columns: 1fr 1fr;
-    align-items: stretch;
-  }
-  .gentle-note {
-    grid-column: 1 / -1;
-  }
-  .week-card {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .week-strip {
-    margin-top: 24px;
-  }
-  .week-day {
-    padding: 16px 0 20px;
-  }
-  .progress-card {
-    display: grid;
-    grid-template-columns: 100px 1fr;
-    text-align: left;
-    align-items: center;
-    column-gap: 20px;
-    padding: 24px;
-  }
-  .progress-card .eyebrow {
-    grid-column: 1 / -1;
-  }
-  .progress-ring {
-    width: 100px;
-    height: 100px;
-    margin: 16px 0 0;
-    grid-row: 2 / 4;
-  }
-  .progress-ring svg {
-    width: 100px;
-    height: 100px;
-  }
-  .progress-ring strong {
-    font-size: 1.65rem;
-  }
-  .progress-ring span {
-    font-size: 0.6875rem;
-  }
-  .progress-card h3 {
-    margin-top: 12px;
-  }
-  .progress-card > p:last-child {
-    font-size: 0.75rem;
   }
 }
 @media (max-width: 700px) {
@@ -1437,65 +787,6 @@ h1 {
   .home-intro .button {
     min-height: 44px;
   }
-  .day-banner {
-    padding: 28px;
-    min-height: 230px;
-  }
-  .banner-art {
-    right: -125px;
-    opacity: 0.65;
-  }
-  .banner-copy {
-    max-width: 65%;
-  }
-  .banner-copy .eyebrow {
-    max-width: 160px;
-    font-size: 0.625rem;
-    line-height: 1.8;
-  }
-  .banner-copy > p:last-child {
-    font-size: 0.8125rem;
-  }
-  .floating-note {
-    display: none;
-  }
-  .stats-grid {
-    gap: 10px;
-    margin: 18px 0 24px;
-  }
-  .stat-card {
-    align-items: flex-start;
-    flex-direction: column;
-    padding: 16px;
-    gap: 12px;
-  }
-  .stat-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    font-size: 0.875rem;
-  }
-  .stat-number {
-    font-size: 1.65rem;
-  }
-  .stat-label {
-    font-size: 0.8125rem;
-  }
-  .day-aside {
-    grid-template-columns: 1fr;
-  }
-  .week-card {
-    padding: 22px;
-  }
-  .week-day {
-    gap: 14px;
-  }
-  .progress-card {
-    grid-template-columns: 110px 1fr;
-  }
-  .gentle-note {
-    padding: 0 8px;
-  }
   .notification {
     bottom: 90px;
   }
@@ -1503,22 +794,6 @@ h1 {
 @media (max-width: 420px) {
   .home-intro .muted {
     font-size: 0.875rem;
-  }
-  .day-banner {
-    padding: 24px;
-  }
-  .banner-copy {
-    max-width: 75%;
-  }
-  .banner-art {
-    right: -180px;
-    opacity: 0.42;
-  }
-  .stat-card {
-    padding: 14px 12px;
-  }
-  .stat-label {
-    font-size: 0.75rem;
   }
   .panel-heading {
     padding: 22px 18px 18px;
@@ -1558,10 +833,6 @@ h1 {
   .task-row {
     padding: 18px;
     gap: 12px;
-  }
-  .list-footer {
-    padding: 16px 18px;
-    font-size: 0.6875rem;
   }
   .empty-state {
     padding: 32px 20px;

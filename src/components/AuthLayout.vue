@@ -11,8 +11,10 @@ defineProps({ signup: Boolean })
       </RouterLink>
 
       <div class="story-content">
-        <p class="story-eyebrow">A LITTLE CLARITY. A BETTER DAY.</p>
-        <h2>Make room for<br /> what <span>matters.</span></h2>
+        <h2>
+          Make room for<br />
+          what <span>matters.</span>
+        </h2>
         <p class="story-description">
           A calmer space for your plans, your progress,<br class="desktop-break" />
           and everything you want to do.
@@ -25,39 +27,30 @@ defineProps({ signup: Boolean })
           <span class="art-spark spark-one">✳</span>
           <span class="art-spark spark-two">✦</span>
           <div class="preview-task-card">
-            <div class="preview-card-heading">
-              <span>Your day, a little lighter.</span><span>✳</span>
+            <div class="preview-card-heading"><span>Today’s tasks</span><span>✳</span></div>
+            <div class="preview-task">
+              <span class="preview-check">✓</span><span>Book a weekend train ticket</span>
             </div>
             <div class="preview-task">
-              <span class="preview-check">✓</span><span>Make a little space for yourself</span>
+              <span class="preview-check">✓</span><span>Send the first draft</span>
             </div>
             <div class="preview-task">
-              <span class="preview-check">✓</span><span>Turn a good idea into a plan</span>
-            </div>
-            <div class="preview-task">
-              <span class="preview-check unchecked"></span><span>Take the next small step</span>
+              <span class="preview-check unchecked"></span><span>Pick up groceries</span>
             </div>
             <div class="preview-progress"><span></span></div>
-            <div class="preview-caption">Small steps. Good things ahead.</div>
           </div>
-          <div class="art-note"><span>✓</span> One thing at a time.</div>
         </div>
       </div>
-
-      <p class="story-footer">
-        <span aria-hidden="true">✳</span> Less overwhelm. More possibility.
-      </p>
     </section>
 
     <section class="auth-main" aria-label="Your account">
       <nav class="auth-switch" aria-label="Account options">
-        <span>{{ signup ? 'Already part of daylight?' : 'A fresh start?' }}</span>
+        <span>{{ signup ? 'Already part of daylight?' : 'New to daylight?' }}</span>
         <RouterLink :to="signup ? '/login' : '/signup'">{{
           signup ? 'Sign in' : 'Create an account'
         }}</RouterLink>
       </nav>
       <div class="auth-form-container"><slot /></div>
-      <footer class="auth-footer">A little more intention. Every day.</footer>
     </section>
   </main>
 </template>
@@ -121,13 +114,6 @@ defineProps({ signup: Boolean })
 }
 .story-content {
   margin: 48px 0 20px;
-}
-.story-eyebrow {
-  margin-bottom: 22px;
-  color: #bacdc2;
-  font-size: 0.75rem;
-  letter-spacing: 2px;
-  font-weight: 600;
 }
 .story-content h2 {
   margin: 0 0 24px;
@@ -247,11 +233,6 @@ defineProps({ signup: Boolean })
   border-radius: inherit;
   background: #ed7c65;
 }
-.preview-caption {
-  margin-top: 9px;
-  color: #718078;
-  font-size: 0.7rem;
-}
 .art-spark {
   position: absolute;
   color: #e2e8b1;
@@ -265,42 +246,6 @@ defineProps({ signup: Boolean })
   right: 10px;
   bottom: 30px;
   font-size: 2rem;
-}
-.art-note {
-  position: absolute;
-  bottom: 10px;
-  right: 13px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 12px 17px;
-  border-radius: 11px;
-  background: #dce8cf;
-  color: #173f35;
-  font-size: 0.78rem;
-  font-weight: 600;
-  transform: rotate(4deg);
-  box-shadow: 0 12px 30px #08271e30;
-}
-.art-note span {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #173f35;
-  color: #fff;
-}
-.story-footer {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #b8ccc0;
-  font-size: 0.8rem;
-}
-.story-footer span {
-  color: #edb69f;
-  font-size: 1.2rem;
 }
 .auth-main {
   display: flex;
@@ -329,11 +274,6 @@ defineProps({ signup: Boolean })
   max-width: 408px;
   margin: auto;
   padding: 60px 0;
-}
-.auth-footer {
-  text-align: center;
-  color: #718078;
-  font-size: 0.8rem;
 }
 @keyframes card-float {
   0%,
@@ -385,10 +325,6 @@ defineProps({ signup: Boolean })
   .preview-task {
     font-size: 0.72rem;
   }
-  .art-note {
-    bottom: 0;
-    right: -8px;
-  }
 }
 @media (max-width: 760px) {
   .auth-page {
@@ -405,10 +341,8 @@ defineProps({ signup: Boolean })
   .story-content {
     margin: 24px 0 0;
   }
-  .story-eyebrow,
   .story-description,
-  .story-art,
-  .story-footer {
+  .story-art {
     display: none;
   }
   .story-content h2 {

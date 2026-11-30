@@ -1,23 +1,23 @@
-﻿<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
-import { auth, db } from '@/firebase'
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
+import { auth } from '@/firebase'
+import { addTask } from '@/tasks'
 import { faPlus, faXmark, faLeaf } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
 const emit = defineEmits(['added'])
-const dialog = ref(null)
+const dialog = ref<HTMLDialogElement | null>(null)
 const newTodo = ref('')
 const saving = ref(false)
 const error = ref('')
 
 function open() {
   error.value = ''
-  dialog.value.showModal()
+  dialog.value?.showModal()
 }
 
 function close() {
-  if (!saving.value) dialog.value.close()
+  if (!saving.value) dialog.value?.close()
 }
 
 async function onSubmit() {
@@ -35,14 +35,9 @@ async function onSubmit() {
   saving.value = true
   error.value = ''
   try {
-    await addDoc(collection(db, 'todos'), {
-      text,
-      createdAt: serverTimestamp(),
-      userId: auth.currentUser.uid,
-      completed: false,
-    })
+    await addTask(auth.currentUser.uid, text)
     newTodo.value = ''
-    dialog.value.close()
+    dialog.value?.close()
     emit('added')
   } catch {
     error.value = 'We couldn’t save your task. Check your connection and try again.'
@@ -64,7 +59,6 @@ defineExpose({ open })
       class="app-dialog"
       aria-labelledby="new-task-title"
       @cancel.prevent="close"
-      @click="$event.target === dialog && close()"
     >
       <div class="task-dialog-icon"><FontAwesomeIcon :icon="faLeaf" /></div>
       <div class="dialog-heading">
@@ -79,7 +73,7 @@ defineExpose({ open })
           <FontAwesomeIcon :icon="faXmark" />
         </button>
       </div>
-      <p class="muted dialog-description">Clear your mind. Give that thought a place to land.</p>
+
       <form @submit.prevent="onSubmit">
         <div class="field">
           <label for="todoInput">What would you like to do?</label>
@@ -96,7 +90,7 @@ defineExpose({ open })
             :aria-describedby="error ? 'task-error' : 'task-hint'"
           ></textarea>
           <div id="task-hint" class="input-hint">
-            <span>Big ideas start with small tasks.</span><span>{{ newTodo.length }}/500</span>
+            <span>Maximum 500 characters</span><span>{{ newTodo.length }}/500</span>
           </div>
         </div>
         <p v-if="error" id="task-error" class="form-message error" role="alert">{{ error }}</p>
